@@ -77,7 +77,37 @@ end
 local function GetKnownSpellIDs()
     local known = {}
 
-    -- The spellbook is the most reliable source for the spell IDs actually learned.
+    -- Current WoW: Infinite (Interface 16001) exposes spellbook entries as
+    -- SpellBookItemInfo tables through C_SpellBook, not legacy return tuples.
+    if C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines
+        and C_SpellBook.GetSpellBookSkillLineInfo and C_SpellBook.GetSpellBookItemInfo
+        and Enum and Enum.SpellBookSpellBank then
+        local lineCount = C_SpellBook.GetNumSpellBookSkillLines() or 0
+        for lineIndex = 1, lineCount do
+            local lineInfo = C_SpellBook.GetSpellBookSkillLineInfo(lineIndex)
+            if lineInfo then
+                local offset = tonumber(lineInfo.itemIndexOffset) or 0
+                local itemCount = tonumber(lineInfo.numSpellBookItems) or 0
+                for index = offset + 1, offset + itemCount do
+                    local itemInfo = C_SpellBook.GetSpellBookItemInfo(
+                        index, Enum.SpellBookSpellBank.Player)
+                    if itemInfo then
+                        local itemType = itemInfo.itemType
+                        local spellType = Enum.SpellBookItemType
+                        local isSpell = not spellType
+                            or itemType == spellType.Spell
+                            or itemType == spellType.FutureSpell
+                        local spellID = tonumber(itemInfo.spellID or itemInfo.actionID)
+                        if isSpell and spellID then
+                            known[spellID] = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- Legacy spellbook API fallback for older/custom client builds.
     if GetNumSpellTabs and GetSpellTabInfo and GetSpellBookItemInfo then
         local tabCount = GetNumSpellTabs() or 0
         local bookType = BOOKTYPE_SPELL or "spell"
@@ -87,22 +117,42 @@ local function GetKnownSpellIDs()
             numSpells = tonumber(numSpells) or 0
             for index = offset + 1, offset + numSpells do
                 local spellType, spellID = GetSpellBookItemInfo(index, bookType)
-                if spellType == "SPELL" and tonumber(spellID) then
+                if (spellType == "SPELL" or spellType == "FUTURESPELL") and tonumber(spellID) then
                     known[tonumber(spellID)] = true
                 end
             end
         end
     end
 
-    -- API fallback for clients/builds whose spellbook item info omits spell IDs.
+    -- Check both known-spell predicates independently: some client builds expose
+    -- both APIs but only one recognizes profession/camping spells.
     for _, spellList in pairs(CAMPING_SPELLS) do
         for _, spellID in ipairs(spellList) do
             if not known[spellID] then
                 local isKnown = false
-                if IsPlayerSpell then
-                    isKnown = IsPlayerSpell(spellID) and true or false
-                elseif IsSpellKnown then
-                    isKnown = IsSpellKnown(spellID) and true or false
+
+                -- WoW: Infinite also exposes a namespaced known-spell query.
+                if C_SpellBook and C_SpellBook.IsSpellKnown
+                    and Enum and Enum.SpellBookSpellBank then
+                    local ok, result = pcall(C_SpellBook.IsSpellKnown,
+                        spellID, Enum.SpellBookSpellBank.Player)
+                    isKnown = ok and result and true or false
+                end
+
+                if not isKnown and C_SpellBook and C_SpellBook.IsSpellKnownOrInSpellBook
+                    and Enum and Enum.SpellBookSpellBank then
+                    local ok, result = pcall(C_SpellBook.IsSpellKnownOrInSpellBook,
+                        spellID, Enum.SpellBookSpellBank.Player, false)
+                    isKnown = ok and result and true or false
+                end
+
+                if not isKnown and IsPlayerSpell then
+                    local ok, result = pcall(IsPlayerSpell, spellID)
+                    isKnown = ok and result and true or false
+                end
+                if not isKnown and IsSpellKnown then
+                    local ok, result = pcall(IsSpellKnown, spellID)
+                    isKnown = ok and result and true or false
                 end
                 if isKnown then known[spellID] = true end
             end
