@@ -96,25 +96,25 @@ jobs:
                   raise SystemExit(f"Required static DB migration file is missing: {path}")
 
           manifest = manifest_path.read_text(encoding="utf-8")
-          schema = re.search(r"schemaVersion\\s*=\\s*(\\d+)", manifest)
-          data = re.search(r"dataVersion\\s*=\\s*(\\d+)", manifest)
+          schema = re.search(r"schemaVersion\s*=\s*(\d+)", manifest)
+          data = re.search(r"dataVersion\s*=\s*(\d+)", manifest)
           if not schema or int(schema.group(1)) < 1:
               raise SystemExit("DB manifest schemaVersion must be a positive integer")
           if not data or int(data.group(1)) < 1:
               raise SystemExit("DB manifest dataVersion must be a positive integer")
 
           cooking = cooking_path.read_text(encoding="utf-8")
-          if not re.search(r"TUI_STATIC_DB\\.Items\\.Cooking\\s*=\\s*{", cooking):
+          if not re.search(r"TUI_STATIC_DB\.Items\.Cooking\s*=\s*{", cooking):
               raise SystemExit("Cooking DB must populate TUI_STATIC_DB.Items.Cooking")
-          if not re.search(r"label\\s*=\\s*[\"'][^\"']+[\"']", cooking):
+          if not re.search(r"label\s*=\s*[\"'][^\"']+[\"']", cooking):
               raise SystemExit("Cooking DB label is missing")
-          if not re.search(r"professionEnum\\s*=\\s*\\d+", cooking):
+          if not re.search(r"professionEnum\s*=\s*\d+", cooking):
               raise SystemExit("Cooking DB professionEnum must be numeric")
 
-          rows_match = re.search(r"rows\\s*=\\s*{(.*?)\\n\\s*},\\s*\\n}", cooking, re.S)
+          rows_match = re.search(r"rows\s*=\s*{(.*?)\n\s*},\s*\n}", cooking, re.S)
           if not rows_match:
               raise SystemExit("Cooking DB rows table was not found")
-          rows = re.findall(r"^[ \\t]*[\"']([^\"']+)[\"'][,]?[ \\t]*$", rows_match.group(1), re.M)
+          rows = re.findall(r"^[ \t]*[\"']([^\"']+)[\"'][,]?[ \t]*$", rows_match.group(1), re.M)
           if not rows:
               raise SystemExit("Cooking DB contains no recipe rows")
 
@@ -140,12 +140,12 @@ jobs:
               spell_ids.add(spell_id)
 
               reagents = reagent_text.split(",")
-              if not reagents or any(not re.fullmatch(r"\\d+:[1-9]\\d*", item) for item in reagents):
+              if not reagents or any(not re.fullmatch(r"\d+:[1-9]\d*", item) for item in reagents):
                   raise SystemExit(f"Cooking row {number} contains an invalid reagent list")
 
           bridge = bridge_path.read_text(encoding="utf-8")
           if not re.search(
-              r"TUI_ITEM_INFO_DATA\\.Cooking\\s*=\\s*TUI_STATIC_DB\\s+and\\s+TUI_STATIC_DB\\.Items\\s+and\\s+TUI_STATIC_DB\\.Items\\.Cooking\\s+or\\s+nil",
+              r"TUI_ITEM_INFO_DATA\.Cooking\s*=\s*TUI_STATIC_DB\s+and\s+TUI_STATIC_DB\.Items\s+and\s+TUI_STATIC_DB\.Items\.Cooking\s+or\s+nil",
               bridge,
           ):
               raise SystemExit("Legacy Cooking API is not bridged to TUI_STATIC_DB.Items.Cooking")
@@ -156,7 +156,7 @@ jobs:
 
           toc_entries = []
           for raw in (root / "TUI.toc").read_text(encoding="utf-8-sig").splitlines():
-              entry = raw.strip().replace("\\\\", "/")
+              entry = raw.strip().replace("\\", "/")
               if entry and not entry.startswith("#"):
                   toc_entries.append(entry)
           required_order = (
