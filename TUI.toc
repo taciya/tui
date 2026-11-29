@@ -9,6 +9,7 @@ Core/Bootstrap.lua
 Core/Compat.lua
 Core/Database.lua
 DB/Manifest.lua
+DB/Items/Cooking.lua
 Core/EventBus.lua
 Core/Debug.lua
 Core/Commands.lua

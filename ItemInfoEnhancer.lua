@@ -1,6 +1,6 @@
 -- TUI Item Info Enhancer
 -- Adds recipe usage and character-specific learned state to item tooltips.
--- Recipe records are data-driven; add another profession to ItemInfoEnhancer_Data.lua
+-- Recipe records are data-driven; add another profession under DB/Items and expose it through the legacy data bridge
 -- and register its Enum.Profession value to extend this module.
 
 TUI_ItemInfoEnhancer = TUI_ItemInfoEnhancer or {}

@@ -5,7 +5,7 @@
 TUI_STATIC_DB = TUI_STATIC_DB or {}
 TUI_STATIC_DB.Meta = {
     schemaVersion = 1,
-    dataVersion = 1,
+    dataVersion = 2,
 }
 
 TUI_STATIC_DB.Items = TUI_STATIC_DB.Items or {}
