@@ -243,12 +243,21 @@ local function BuildMacroBody(assignments)
     return body
 end
 
+local function GetMacroCounts()
+    if type(GetNumMacros) ~= "function" then return 0, 0 end
+    -- Modern API returns two counts: account-wide macros and per-character macros.
+    local accountCount, characterCount = GetNumMacros()
+    return tonumber(accountCount) or 0, tonumber(characterCount) or 0
+end
+
 local function FindCharacterMacro()
-    if not GetNumMacros or not GetMacroInfo then return nil end
-    local count = GetNumMacros() or 0
-    for index = 1, count do
-        local name, _, _, isLocal = GetMacroInfo(index)
-        if name == MACRO_NAME and isLocal then
+    if not GetMacroInfo then return nil end
+    local accountCount, characterCount = GetMacroCounts()
+    local firstCharacterIndex = accountCount + 1
+    local lastCharacterIndex = accountCount + characterCount
+    for index = firstCharacterIndex, lastCharacterIndex do
+        local name = GetMacroInfo(index)
+        if name == MACRO_NAME then
             return index
         end
     end
@@ -256,11 +265,11 @@ local function FindCharacterMacro()
 end
 
 local function FindAccountMacro()
-    if not GetNumMacros or not GetMacroInfo then return nil end
-    local count = GetNumMacros() or 0
-    for index = 1, count do
-        local name, _, _, isLocal = GetMacroInfo(index)
-        if name == MACRO_NAME and not isLocal then
+    if not GetMacroInfo then return nil end
+    local accountCount = GetMacroCounts()
+    for index = 1, accountCount do
+        local name = GetMacroInfo(index)
+        if name == MACRO_NAME then
             return index
         end
     end
@@ -304,9 +313,20 @@ local function ApplyMacro(assignments, body)
 
     local callOK, result = pcall(CreateMacro, MACRO_NAME, icon, body, true)
     if not callOK then return false, "CreateMacro 调用报错：" .. tostring(result) end
-    macroIndex = FindCharacterMacro()
+
+    -- CreateMacro returns the actual macro slot. Prefer validating that exact slot;
+    -- this also avoids depending on the obsolete fourth GetMacroInfo return value.
+    if type(result) == "number" then
+        local createdName = GetMacroInfo(result)
+        if createdName == MACRO_NAME then
+            macroIndex = result
+        end
+    end
+    if not macroIndex then macroIndex = FindCharacterMacro() end
     if not macroIndex then
-        return false, "CreateMacro 已调用但没有找到新建的角色专属宏（返回值：" .. tostring(result) .. "）"
+        local accountCount, characterCount = GetMacroCounts()
+        return false, "CreateMacro 已返回 " .. tostring(result) ..
+            "，但宏列表未找到；账号宏=" .. accountCount .. "，角色宏=" .. characterCount
     end
     local _, _, savedBody = GetMacroInfo(macroIndex)
     if savedBody ~= body then return false, "宏已出现，但宏正文与预期不一致" end
