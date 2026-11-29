@@ -1,7 +1,6 @@
 -- TUI Camping Macro
--- Builds one character-specific macro from the camping spells learned by this character.
--- Spell IDs are based on the community-published WoW: Infinite camping data and must
--- be treated as client-build data; unknown/new IDs are intentionally ignored.
+-- Builds one character-specific macro from profession skill levels.
+-- Camping objects are crafted items; they are not learned player spellbook spells.
 
 local MODULE = "CampingMacro"
 local MACRO_NAME = "TUI露营"
@@ -53,11 +52,6 @@ local CAMPING_ITEM_NAMES = {
     [279967] = "Fish Bowl", [279965] = "Fishing Rack", [279966] = "Fishing Hut",
 }
 
-local CATEGORY_ORDER = {
-    "alchemy", "blacksmithing", "enchanting", "engineering", "herbalism",
-    "leatherworking", "mining", "skinning", "tailoring",
-}
-
 local MODIFIERS = { "", "alt", "ctrl", "shift" }
 local MOD_LABELS = { "默认", "Alt", "Ctrl", "Shift" }
 
@@ -69,25 +63,13 @@ local function Print(message)
     end
 end
 
-local function GetSpellName(spellID)
-    if TUI_Compat and TUI_Compat.GetSpellNameByID then
-        local name = TUI_Compat.GetSpellNameByID(spellID)
-        if name and name ~= "" then return name end
-    end
-    if GetSpellInfo then
-        local name = GetSpellInfo(spellID)
-        if name and name ~= "" then return name end
-    end
-    return nil
-end
-
-local function GetSpellIcon(spellID)
-    if TUI_Compat and TUI_Compat.GetSpellTextureByID then
-        local icon = TUI_Compat.GetSpellTextureByID(spellID)
+local function GetItemIcon(itemID)
+    if C_Item and C_Item.GetItemIconByID then
+        local icon = C_Item.GetItemIconByID(itemID)
         if icon then return icon end
     end
-    if GetSpellTexture then
-        local icon = GetSpellTexture(spellID)
+    if GetItemInfoInstant then
+        local _, _, _, _, icon = GetItemInfoInstant(itemID)
         if icon then return icon end
     end
     return MACRO_ICON_FALLBACK
@@ -117,13 +99,13 @@ local function GetProfessionData()
     if firstRecord then primary[1] = firstRecord end
     if secondRecord then primary[2] = secondRecord end
 
-    local secondaryRecords = {
-        GetProfessionRecord(firstAid),
-        GetProfessionRecord(fishing),
-    }
-    for _, record in ipairs(secondaryRecords) do
-        if record then secondary[record.key] = record end
-    end
+    -- Do not put optional nil results in an array and iterate with ipairs:
+    -- Fishing is the fourth GetProfessions result and First Aid may be absent.
+    local firstAidRecord = GetProfessionRecord(firstAid)
+    if firstAidRecord then secondary[firstAidRecord.key] = firstAidRecord end
+
+    local fishingRecord = GetProfessionRecord(fishing)
+    if fishingRecord then secondary[fishingRecord.key] = fishingRecord end
 
     return primary, secondary
 end
@@ -299,7 +281,7 @@ local function ApplyMacro(assignments, body)
 
     local icon = MACRO_ICON_FALLBACK
     for slot = 1, 4 do
-        if assignments[slot] then icon = MACRO_ICON_FALLBACK; break end
+        if assignments[slot] then icon = GetItemIcon(assignments[slot].itemID); break end
     end
 
     if macroIndex then
