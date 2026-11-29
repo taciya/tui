@@ -1,7 +1,6 @@
 -- TUI Camping Macro
--- Builds one character-specific macro from the camping spells learned by this character.
--- Spell IDs are based on the community-published WoW: Infinite camping data and must
--- be treated as client-build data; unknown/new IDs are intentionally ignored.
+-- Builds one character-specific macro from profession skill levels.
+-- Camping objects are crafted items; they are not learned player spellbook spells.
 
 local MODULE = "CampingMacro"
 local MACRO_NAME = "TUI露营"
@@ -17,26 +16,40 @@ local PROFESSION_SKILL_LINES = {
     [186] = { key = "mining", name = "采矿" },
     [393] = { key = "skinning", name = "剥皮" },
     [197] = { key = "tailoring", name = "裁缝" },
+    [129] = { key = "firstaid", name = "急救" },
+    [356] = { key = "fishing", name = "钓鱼" },
 }
 
 -- Candidate IDs are ordered from highest tier to lowest tier.
-local CAMPING_SPELLS = {
-    alchemy       = { 279990, 279970, 279956 },
-    blacksmithing = { 279955, 279988, 279944 },
-    enchanting    = { 279987, 279985, 279976 },
-    engineering   = { 279989, 279949, 279950 },
-    herbalism     = { 279947, 279964, 279962 },
-    leatherworking= { 279945, 279941, 279978 },
-    mining        = { 279952, 279948, 279960 },
-    skinning      = { 279938, 279969, 279979 },
-    tailoring     = { 279959, 279943, 279972, 279973 },
-    firstaid      = { 279951, 279940, 279968 },
-    fishing       = { 279966, 279965, 279967 },
+-- Camping objects are ITEMS, not player spellbook spells.
+-- Each list is keyed by the minimum profession skill for that tier.
+local CAMPING_ITEMS = {
+    alchemy        = { [20] = 279956, [140] = 279970, [300] = 279990 },
+    blacksmithing  = { [20] = 279944, [140] = 279988, [300] = 279955 },
+    enchanting     = { [20] = 279976, [140] = 279985, [300] = 279987 },
+    engineering    = { [20] = 279950, [140] = 279949, [300] = 279989 },
+    herbalism      = { [20] = 279962, [140] = 279964, [300] = 279947 },
+    leatherworking = { [20] = 279978, [140] = 279941, [300] = 279945 },
+    mining         = { [20] = 279960, [140] = 279948, [300] = 279952 },
+    skinning       = { [20] = 279979, [140] = 279969, [300] = 279938 },
+    tailoring      = { [20] = true,   [140] = 279943, [300] = 279959 },
+    firstaid       = { [20] = 279968, [140] = 279940, [300] = 279951 },
+    fishing        = { [20] = 279967, [140] = 279965, [300] = 279966 },
 }
 
-local CATEGORY_ORDER = {
-    "alchemy", "blacksmithing", "enchanting", "engineering", "herbalism",
-    "leatherworking", "mining", "skinning", "tailoring",
+local CAMPING_ITEM_NAMES = {
+    [279956] = "Mana Well", [279970] = "Fermenter", [279990] = "Alchemy Laboratory",
+    [279944] = "Sharpening Wheel", [279988] = "Anvil", [279955] = "Master Forge",
+    [279976] = "Enchanted Lute", [279985] = "Arcane Salvager", [279987] = "Arcane Forge",
+    [279950] = "Reagent Bot", [279949] = "Repair Bot", [279989] = "Anarchist's Workbench",
+    [279962] = "Incense Candle", [279964] = "Greenhouse", [279947] = "Seed Hybridizer",
+    [279978] = "Camp Tent", [279941] = "Tanning Rack", [279945] = "Sewing Machine",
+    [279960] = "Lodestone", [279948] = "Rock Garden", [279952] = "Molten Foundry",
+    [279979] = "Camp Chair", [279969] = "Field Guide", [279938] = "Trapper's Workbench",
+    [279972] = "Faction Banner (Horde)", [279973] = "Faction Banner (Alliance)",
+    [279943] = "Spinning Wheel", [279959] = "Loom",
+    [279968] = "First Aid Kit", [279940] = "Toxin Study", [279951] = "Plague Doctor's Laboratory",
+    [279967] = "Fish Bowl", [279965] = "Fishing Rack", [279966] = "Fishing Hut",
 }
 
 local MODIFIERS = { "", "alt", "ctrl", "shift" }
@@ -50,213 +63,113 @@ local function Print(message)
     end
 end
 
-local function GetSpellName(spellID)
-    if TUI_Compat and TUI_Compat.GetSpellNameByID then
-        local name = TUI_Compat.GetSpellNameByID(spellID)
-        if name and name ~= "" then return name end
-    end
-    if GetSpellInfo then
-        local name = GetSpellInfo(spellID)
-        if name and name ~= "" then return name end
-    end
-    return nil
-end
-
-local function GetSpellIcon(spellID)
-    if TUI_Compat and TUI_Compat.GetSpellTextureByID then
-        local icon = TUI_Compat.GetSpellTextureByID(spellID)
+local function GetItemIcon(itemID)
+    if C_Item and C_Item.GetItemIconByID then
+        local icon = C_Item.GetItemIconByID(itemID)
         if icon then return icon end
     end
-    if GetSpellTexture then
-        local icon = GetSpellTexture(spellID)
+    if GetItemInfoInstant then
+        local _, _, _, _, icon = GetItemInfoInstant(itemID)
         if icon then return icon end
     end
     return MACRO_ICON_FALLBACK
 end
 
-local function GetKnownSpellIDs()
-    local known = {}
-
-    -- Current WoW: Infinite exposes class spell tabs through
-    -- GetNumSpellBookSkillLines(). Profession tabs are outside that range and
-    -- their tab indices are returned separately by GetProfessions().
-    if C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines
-        and C_SpellBook.GetSpellBookSkillLineInfo and C_SpellBook.GetSpellBookItemInfo
-        and Enum and Enum.SpellBookSpellBank then
-        local tabs = {}
-        local seenTabs = {}
-
-        local function AddTab(tabIndex)
-            tabIndex = tonumber(tabIndex)
-            if tabIndex and tabIndex > 0 and not seenTabs[tabIndex] then
-                seenTabs[tabIndex] = true
-                tabs[#tabs + 1] = tabIndex
-            end
-        end
-
-        local lineCount = C_SpellBook.GetNumSpellBookSkillLines() or 0
-        for lineIndex = 1, lineCount do
-            AddTab(lineIndex)
-        end
-
-        -- GetProfessions can return up to six profession tab indices:
-        -- primary professions plus archaeology, fishing, cooking and first aid.
-        if GetProfessions then
-            local profession1, profession2, archaeology, fishing, cooking, firstAid = GetProfessions()
-            AddTab(profession1)
-            AddTab(profession2)
-            AddTab(archaeology)
-            AddTab(fishing)
-            AddTab(cooking)
-            AddTab(firstAid)
-        end
-
-        for _, tabIndex in ipairs(tabs) do
-            local lineInfo = C_SpellBook.GetSpellBookSkillLineInfo(tabIndex)
-            if lineInfo then
-                local offset = tonumber(lineInfo.itemIndexOffset) or 0
-                local itemCount = tonumber(lineInfo.numSpellBookItems) or 0
-                for index = offset + 1, offset + itemCount do
-                    local itemInfo = C_SpellBook.GetSpellBookItemInfo(
-                        index, Enum.SpellBookSpellBank.Player)
-                    if itemInfo then
-                        local itemType = itemInfo.itemType
-                        local spellType = Enum.SpellBookItemType
-                        local isSpell = not spellType
-                            or itemType == spellType.Spell
-                            or itemType == spellType.FutureSpell
-                        local spellID = tonumber(itemInfo.spellID or itemInfo.actionID)
-                        if isSpell and spellID then
-                            known[spellID] = true
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    -- Legacy spellbook API fallback for older/custom client builds.
-    if GetNumSpellTabs and GetSpellTabInfo and GetSpellBookItemInfo then
-        local tabCount = GetNumSpellTabs() or 0
-        local bookType = BOOKTYPE_SPELL or "spell"
-        for tab = 1, tabCount do
-            local _, _, offset, numSpells = GetSpellTabInfo(tab)
-            offset = tonumber(offset) or 0
-            numSpells = tonumber(numSpells) or 0
-            for index = offset + 1, offset + numSpells do
-                local spellType, spellID = GetSpellBookItemInfo(index, bookType)
-                if (spellType == "SPELL" or spellType == "FUTURESPELL") and tonumber(spellID) then
-                    known[tonumber(spellID)] = true
-                end
-            end
-        end
-    end
-
-    -- Check known-spell predicates as a final fallback for abilities that are
-    -- not represented by a visible spellbook entry.
-    for _, spellList in pairs(CAMPING_SPELLS) do
-        for _, spellID in ipairs(spellList) do
-            if not known[spellID] then
-                local isKnown = false
-                if C_SpellBook and C_SpellBook.IsSpellKnown
-                    and Enum and Enum.SpellBookSpellBank then
-                    local ok, result = pcall(C_SpellBook.IsSpellKnown,
-                        spellID, Enum.SpellBookSpellBank.Player)
-                    isKnown = ok and result and true or false
-                end
-                if not isKnown and IsPlayerSpell then
-                    local ok, result = pcall(IsPlayerSpell, spellID)
-                    isKnown = ok and result and true or false
-                end
-                if not isKnown and IsSpellKnown then
-                    local ok, result = pcall(IsSpellKnown, spellID)
-                    isKnown = ok and result and true or false
-                end
-                if isKnown then known[spellID] = true end
-            end
-        end
-    end
-
-    return known
+local function GetProfessionRecord(professionIndex)
+    if not professionIndex or not GetProfessionInfo then return nil end
+    local name, _, skillLevel, _, _, _, skillLine = GetProfessionInfo(professionIndex)
+    local definition = PROFESSION_SKILL_LINES[tonumber(skillLine)]
+    if not definition then return nil end
+    return {
+        key = definition.key,
+        name = definition.name or name or definition.key,
+        skillLevel = tonumber(skillLevel) or 0,
+    }
 end
 
-local function GetPrimaryProfessionKeys(known)
-    local result = {}
-    local seen = {}
-    local hasPrimaryProfession = false
+local function GetProfessionData()
+    local primary = {}
+    local secondary = {}
 
-    if GetProfessions and GetProfessionInfo then
-        local first, second = GetProfessions()
-        local slots = { [1] = first, [2] = second }
-        for slot = 1, 2 do
-            local professionIndex = slots[slot]
-            if professionIndex then
-                local _, _, _, _, _, _, skillLine = GetProfessionInfo(professionIndex)
-                local profession = PROFESSION_SKILL_LINES[tonumber(skillLine)]
-                if profession and not seen[profession.key] then
-                    result[slot] = profession.key
-                    seen[profession.key] = true
-                    hasPrimaryProfession = true
-                end
-            end
-        end
-    end
+    if not GetProfessions then return primary, secondary end
+    local first, second, archaeology, fishing, cooking, firstAid = GetProfessions()
 
-    -- Older/custom client fallback: infer only from camping spells known by this character.
-    if not hasPrimaryProfession then
-        known = known or GetKnownSpellIDs()
-        for _, key in ipairs(CATEGORY_ORDER) do
-            for _, spellID in ipairs(CAMPING_SPELLS[key]) do
-                if known[spellID] then
-                    result[#result + 1] = key
-                    break
-                end
-            end
-            if #result >= 2 then break end
-        end
-    end
+    local firstRecord = GetProfessionRecord(first)
+    local secondRecord = GetProfessionRecord(second)
+    if firstRecord then primary[1] = firstRecord end
+    if secondRecord then primary[2] = secondRecord end
 
-    return result
+    -- Do not put optional nil results in an array and iterate with ipairs:
+    -- Fishing is the fourth GetProfessions result and First Aid may be absent.
+    local firstAidRecord = GetProfessionRecord(firstAid)
+    if firstAidRecord then secondary[firstAidRecord.key] = firstAidRecord end
+
+    local fishingRecord = GetProfessionRecord(fishing)
+    if fishingRecord then secondary[fishingRecord.key] = fishingRecord end
+
+    return primary, secondary
 end
 
-local function FindKnownCampingSpell(key, known)
-    local spellList = CAMPING_SPELLS[key]
-    if not spellList then return nil end
+local function GetCampingItemID(key, skillLevel)
+    local tiers = CAMPING_ITEMS[key]
+    if not tiers then return nil end
 
-    -- Prefer the highest-tier facility learned for this profession.
-    for _, spellID in ipairs(spellList) do
-        if known[spellID] then
-            local spellName = GetSpellName(spellID)
-            if spellName then
-                return spellID, spellName
-            end
-        end
+    local selectedTier
+    if skillLevel >= 300 then
+        selectedTier = tiers[300]
+    elseif skillLevel >= 140 then
+        selectedTier = tiers[140]
+    elseif skillLevel >= 20 then
+        selectedTier = tiers[20]
     end
-    return nil
+
+    if key == "tailoring" and selectedTier == true then
+        local faction = UnitFactionGroup and UnitFactionGroup("player")
+        if faction == "Horde" then return 279972 end
+        if faction == "Alliance" then return 279973 end
+        return nil
+    end
+    return selectedTier
 end
 
 local function BuildAssignments()
-    local known = GetKnownSpellIDs()
+    local primary, secondary = GetProfessionData()
     local assignments = {}
-    local professionKeys = GetPrimaryProfessionKeys(known)
 
-    -- Fixed slots: primary profession 1, primary profession 2, First Aid, Fishing.
-    -- Missing skills leave their modifier slot unused.
     for slot = 1, 2 do
-        local key = professionKeys[slot]
-        if key then
-            local spellID, spellName = FindKnownCampingSpell(key, known)
-            if spellID then
-                assignments[slot] = { key = key, spellID = spellID, spellName = spellName }
+        local profession = primary[slot]
+        if profession then
+            local itemID = GetCampingItemID(profession.key, profession.skillLevel)
+            if itemID then
+                assignments[slot] = {
+                    key = profession.key,
+                    skillLevel = profession.skillLevel,
+                    itemID = itemID,
+                    itemName = CAMPING_ITEM_NAMES[itemID] or ("item:" .. itemID),
+                }
             end
         end
     end
 
-    local spellID, spellName = FindKnownCampingSpell("firstaid", known)
-    if spellID then assignments[3] = { key = "firstaid", spellID = spellID, spellName = spellName } end
-    spellID, spellName = FindKnownCampingSpell("fishing", known)
-    if spellID then assignments[4] = { key = "fishing", spellID = spellID, spellName = spellName } end
-    return assignments, known, professionKeys
+    local firstAid = secondary.firstaid
+    if firstAid then
+        local itemID = GetCampingItemID("firstaid", firstAid.skillLevel)
+        if itemID then
+            assignments[3] = { key = "firstaid", skillLevel = firstAid.skillLevel,
+                itemID = itemID, itemName = CAMPING_ITEM_NAMES[itemID] or ("item:" .. itemID) }
+        end
+    end
+
+    local fishing = secondary.fishing
+    if fishing then
+        local itemID = GetCampingItemID("fishing", fishing.skillLevel)
+        if itemID then
+            assignments[4] = { key = "fishing", skillLevel = fishing.skillLevel,
+                itemID = itemID, itemName = CAMPING_ITEM_NAMES[itemID] or ("item:" .. itemID) }
+        end
+    end
+
+    return assignments, primary, secondary
 end
 
 local function HasAssignments(assignments)
@@ -274,52 +187,56 @@ local function PrintMacroBody(body)
     Print("<<< 宏正文结束")
 end
 
-local function PrintScanDiagnostics(assignments, known, professionKeys, body)
-    local professionNames = {}
+local function PrintScanDiagnostics(assignments, primary, secondary, body)
     for slot = 1, 2 do
-        local key = professionKeys[slot]
-        if key then professionNames[#professionNames + 1] = MOD_LABELS[slot] .. "=" .. key end
-    end
-    Print("专业识别：" .. (#professionNames > 0 and table.concat(professionNames, "；") or "未识别（继续按露营法术 ID 检测）"))
-
-    local allKeys = { "alchemy", "blacksmithing", "enchanting", "engineering", "herbalism",
-        "leatherworking", "mining", "skinning", "tailoring", "firstaid", "fishing" }
-    for _, key in ipairs(allKeys) do
-        local foundID
-        for _, spellID in ipairs(CAMPING_SPELLS[key]) do
-            if known[spellID] then foundID = spellID; break end
-        end
-        if foundID then
-            local spellName = GetSpellName(foundID)
-            Print(key .. "：检测到 ID " .. foundID .. (spellName and ("，名称=" .. spellName) or "，无法解析法术名称"))
+        local profession = primary[slot]
+        if profession then
+            Print(MOD_LABELS[slot] .. "专业：" .. profession.key ..
+                "，技能等级=" .. profession.skillLevel)
         else
-            Print(key .. "：未检测到候选法术 ID")
+            Print(MOD_LABELS[slot] .. "专业：未识别")
         end
     end
-    Print("宏命令预览（" .. (HasAssignments(assignments) and "已生成" or "没有识别到技能") .. "）：")
+
+    local firstAid = secondary.firstaid
+    Print("急救：" .. (firstAid and ("技能等级=" .. firstAid.skillLevel) or "未学习或客户端未返回"))
+    local fishing = secondary.fishing
+    Print("钓鱼：" .. (fishing and ("技能等级=" .. fishing.skillLevel) or "未学习或客户端未返回"))
+
+    Print("宏物品分配：")
+    for slot = 1, 4 do
+        local assignment = assignments[slot]
+        if assignment then
+            Print(MOD_LABELS[slot] .. "：" .. assignment.itemName ..
+                "，物品ID=" .. assignment.itemID ..
+                "，专业等级=" .. assignment.skillLevel)
+        else
+            Print(MOD_LABELS[slot] .. "：无符合等级的露营物品")
+        end
+    end
+    Print("宏命令预览（" .. (HasAssignments(assignments) and "已生成" or "没有可用露营物品") .. "）：")
     PrintMacroBody(body)
 end
 
 local function BuildMacroBody(assignments)
-    local hasAssignments = false
-    for slot = 1, 4 do
-        if assignments[slot] then hasAssignments = true; break end
-    end
+    local hasAssignments = HasAssignments(assignments)
     if not hasAssignments then
         return "#showtooltip\n/stopmacro"
     end
 
-    local casts = {}
+    local uses = {}
     for index = 1, 4 do
         local assignment = assignments[index]
         if assignment then
             local modifier = MODIFIERS[index]
             local condition = modifier == "" and "[nomod] " or "[mod:" .. modifier .. "] "
-            casts[#casts + 1] = condition .. assignment.spellName
+            uses[#uses + 1] = condition .. "item:" .. assignment.itemID
         end
     end
-    -- Keep the macro body within the classic client macro text limit.
-    local body = "#showtooltip\n/cast " .. table.concat(casts, "; ")
+
+    -- /use accepts item IDs directly (item:ID); no inventory scan is required
+    -- when building the macro. The item only needs to exist when the user presses it.
+    local body = "#showtooltip\n/use " .. table.concat(uses, "; ")
     if string.len(body) > 255 then
         return nil, "宏内容超过客户端 255 字节限制"
     end
@@ -364,7 +281,7 @@ local function ApplyMacro(assignments, body)
 
     local icon = MACRO_ICON_FALLBACK
     for slot = 1, 4 do
-        if assignments[slot] then icon = GetSpellIcon(assignments[slot].spellID); break end
+        if assignments[slot] then icon = GetItemIcon(assignments[slot].itemID); break end
     end
 
     if macroIndex then
@@ -401,7 +318,7 @@ local function RunScan(reason)
         return false, "combat"
     end
 
-    local assignments, known, professionKeys = BuildAssignments()
+    local assignments, primary, secondary = BuildAssignments()
     local body, bodyError = BuildMacroBody(assignments)
     if not body then
         Print(bodyError)
@@ -410,7 +327,7 @@ local function RunScan(reason)
 
     if reason == "manual" then
         Print("开始手动扫描；宏名=" .. MACRO_NAME .. "；角色=" .. (UnitName and UnitName("player") or "未知"))
-        PrintScanDiagnostics(assignments, known, professionKeys, body)
+        PrintScanDiagnostics(assignments, primary, secondary, body)
     end
 
     local ok, status = ApplyMacro(assignments, body)
@@ -423,7 +340,7 @@ local function RunScan(reason)
         if reason == "manual" then Print("结果：宏已存在且正文一致，无需更新。") end
         return true, status
     elseif status == "none" then
-        Print("结果：未识别到任何露营技能，因此没有创建空宏。")
+        Print("结果：没有检测到达到 20 级的露营专业，因此没有创建空宏。")
         return true, status
     end
 
@@ -435,7 +352,7 @@ local function RunScan(reason)
     local summary = {}
     for index = 1, 4 do
         local assignment = assignments[index]
-        if assignment then summary[#summary + 1] = MOD_LABELS[index] .. "：" .. assignment.spellName end
+        if assignment then summary[#summary + 1] = MOD_LABELS[index] .. "：" .. assignment.itemName .. "（物品ID " .. assignment.itemID .. "）" end
     end
     Print("结果：已" .. (status == "created" and "创建" or "更新") ..
         "角色专属宏「" .. MACRO_NAME .. "」；" .. table.concat(summary, " / "))
