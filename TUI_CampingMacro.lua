@@ -243,18 +243,27 @@ local function BuildMacroBody(assignments)
     return body
 end
 
+local MAX_ACCOUNT_MACROS = 120
+local MAX_CHARACTER_MACROS = 18
+
 local function GetMacroCounts()
     if type(GetNumMacros) ~= "function" then return 0, 0 end
-    -- Modern API returns two counts: account-wide macros and per-character macros.
+    -- Counts are quantities, not the index boundary between macro types.
     local accountCount, characterCount = GetNumMacros()
     return tonumber(accountCount) or 0, tonumber(characterCount) or 0
 end
 
 local function FindCharacterMacro()
     if not GetMacroInfo then return nil end
-    local accountCount, characterCount = GetMacroCounts()
-    local firstCharacterIndex = accountCount + 1
-    local lastCharacterIndex = accountCount + characterCount
+    local _, characterCount = GetMacroCounts()
+
+    -- Macro indices use fixed ranges: account 1-120, character 121-138.
+    -- They do NOT start at (current account macro count + 1).
+    local firstCharacterIndex = MAX_ACCOUNT_MACROS + 1
+    local lastCharacterIndex = math.min(
+        MAX_ACCOUNT_MACROS + characterCount,
+        MAX_ACCOUNT_MACROS + MAX_CHARACTER_MACROS
+    )
     for index = firstCharacterIndex, lastCharacterIndex do
         local name = GetMacroInfo(index)
         if name == MACRO_NAME then
