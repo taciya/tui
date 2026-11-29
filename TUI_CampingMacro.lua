@@ -200,7 +200,7 @@ end
 
 local function PrintMacroBody(body)
     Print("宏正文开始 >>>")
-    for line in string.gmatch(body or "", "[^\\n]+") do
+    for line in string.gmatch(body or "", "[^\n]+") do
         Print(line)
     end
     Print("<<< 宏正文结束")
