@@ -392,45 +392,30 @@ local function Initialize()
     local frame = CreateFrame("Frame")
     local scanQueued = false
 
-    local function QueueScan(reason)
-        frame.scanReason = reason
+    local function QueueManualScan()
+        if scanQueued then return end
         scanQueued = true
         frame:SetScript("OnUpdate", function(self)
             self:SetScript("OnUpdate", nil)
             if not scanQueued then return end
             scanQueued = false
-            local callOK, ok, status = pcall(RunScan, self.scanReason)
+
+            local callOK, ok, status = pcall(RunScan, "manual")
             if not callOK then
                 Print("扫描过程发生 Lua 错误：" .. tostring(ok))
-                self.scanPending = false
             elseif not ok and status == "combat" then
-                self.scanPending = true
-            else
-                self.scanPending = false
+                -- Do not auto-run after combat. The user explicitly starts every scan.
+                Print("当前处于战斗中，未生成宏；脱离战斗后请再次执行 /tuicamp。")
             end
         end)
     end
 
-    frame:RegisterEvent("PLAYER_ENTERING_WORLD")
-    frame:RegisterEvent("SPELLS_CHANGED")
-    frame:RegisterEvent("SKILL_LINES_CHANGED")
-    frame:RegisterEvent("PLAYER_REGEN_ENABLED")
-    frame:SetScript("OnEvent", function(self, event)
-        if event == "PLAYER_REGEN_ENABLED" then
-            if self.scanPending then QueueScan("combat-end") end
-        else
-            QueueScan(event)
-        end
-    end)
-
     SLASH_TUICAMPINGMACRO1 = "/tuicamp"
     SlashCmdList = SlashCmdList or {}
-    SlashCmdList.TUICAMPINGMACRO = function()
-        QueueScan("manual")
-    end
+    SlashCmdList.TUICAMPINGMACRO = QueueManualScan
 
-    -- TUI's bootstrap initializes modules during PLAYER_LOGIN.
-    QueueScan("login")
+    -- Deliberately do not scan on login, profession changes, spell changes,
+    -- or combat end. Macro generation is initiated only by /tuicamp.
 end
 
 if TUI and TUI.RegisterModule then
