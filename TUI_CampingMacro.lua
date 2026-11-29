@@ -77,14 +77,42 @@ end
 local function GetKnownSpellIDs()
     local known = {}
 
-    -- Current WoW: Infinite (Interface 16001) exposes spellbook entries as
-    -- SpellBookItemInfo tables through C_SpellBook, not legacy return tuples.
+    -- Current WoW: Infinite exposes class spell tabs through
+    -- GetNumSpellBookSkillLines(). Profession tabs are outside that range and
+    -- their tab indices are returned separately by GetProfessions().
     if C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines
         and C_SpellBook.GetSpellBookSkillLineInfo and C_SpellBook.GetSpellBookItemInfo
         and Enum and Enum.SpellBookSpellBank then
+        local tabs = {}
+        local seenTabs = {}
+
+        local function AddTab(tabIndex)
+            tabIndex = tonumber(tabIndex)
+            if tabIndex and tabIndex > 0 and not seenTabs[tabIndex] then
+                seenTabs[tabIndex] = true
+                tabs[#tabs + 1] = tabIndex
+            end
+        end
+
         local lineCount = C_SpellBook.GetNumSpellBookSkillLines() or 0
         for lineIndex = 1, lineCount do
-            local lineInfo = C_SpellBook.GetSpellBookSkillLineInfo(lineIndex)
+            AddTab(lineIndex)
+        end
+
+        -- GetProfessions can return up to six profession tab indices:
+        -- primary professions plus archaeology, fishing, cooking and first aid.
+        if GetProfessions then
+            local profession1, profession2, archaeology, fishing, cooking, firstAid = GetProfessions()
+            AddTab(profession1)
+            AddTab(profession2)
+            AddTab(archaeology)
+            AddTab(fishing)
+            AddTab(cooking)
+            AddTab(firstAid)
+        end
+
+        for _, tabIndex in ipairs(tabs) do
+            local lineInfo = C_SpellBook.GetSpellBookSkillLineInfo(tabIndex)
             if lineInfo then
                 local offset = tonumber(lineInfo.itemIndexOffset) or 0
                 local itemCount = tonumber(lineInfo.numSpellBookItems) or 0
@@ -124,28 +152,18 @@ local function GetKnownSpellIDs()
         end
     end
 
-    -- Check both known-spell predicates independently: some client builds expose
-    -- both APIs but only one recognizes profession/camping spells.
+    -- Check known-spell predicates as a final fallback for abilities that are
+    -- not represented by a visible spellbook entry.
     for _, spellList in pairs(CAMPING_SPELLS) do
         for _, spellID in ipairs(spellList) do
             if not known[spellID] then
                 local isKnown = false
-
-                -- WoW: Infinite also exposes a namespaced known-spell query.
                 if C_SpellBook and C_SpellBook.IsSpellKnown
                     and Enum and Enum.SpellBookSpellBank then
                     local ok, result = pcall(C_SpellBook.IsSpellKnown,
                         spellID, Enum.SpellBookSpellBank.Player)
                     isKnown = ok and result and true or false
                 end
-
-                if not isKnown and C_SpellBook and C_SpellBook.IsSpellKnownOrInSpellBook
-                    and Enum and Enum.SpellBookSpellBank then
-                    local ok, result = pcall(C_SpellBook.IsSpellKnownOrInSpellBook,
-                        spellID, Enum.SpellBookSpellBank.Player, false)
-                    isKnown = ok and result and true or false
-                end
-
                 if not isKnown and IsPlayerSpell then
                     local ok, result = pcall(IsPlayerSpell, spellID)
                     isKnown = ok and result and true or false
