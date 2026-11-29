@@ -112,7 +112,7 @@ local function GetKnownSpellIDs()
     return known
 end
 
-local function GetPrimaryProfessionKeys()
+local function GetPrimaryProfessionKeys(known)
     local result = {}
     local seen = {}
     local hasPrimaryProfession = false
@@ -136,7 +136,7 @@ local function GetPrimaryProfessionKeys()
 
     -- Older/custom client fallback: infer only from camping spells known by this character.
     if not hasPrimaryProfession then
-        local known = GetKnownSpellIDs()
+        known = known or GetKnownSpellIDs()
         for _, key in ipairs(CATEGORY_ORDER) do
             for _, spellID in ipairs(CAMPING_SPELLS[key]) do
                 if known[spellID] then
@@ -170,7 +170,7 @@ end
 local function BuildAssignments()
     local known = GetKnownSpellIDs()
     local assignments = {}
-    local professionKeys = GetPrimaryProfessionKeys()
+    local professionKeys = GetPrimaryProfessionKeys(known)
 
     -- Fixed slots: primary profession 1, primary profession 2, First Aid, Fishing.
     -- Missing skills leave their modifier slot unused.
@@ -188,7 +188,48 @@ local function BuildAssignments()
     if spellID then assignments[3] = { key = "firstaid", spellID = spellID, spellName = spellName } end
     spellID, spellName = FindKnownCampingSpell("fishing", known)
     if spellID then assignments[4] = { key = "fishing", spellID = spellID, spellName = spellName } end
-    return assignments
+    return assignments, known, professionKeys
+end
+
+local function HasAssignments(assignments)
+    for slot = 1, 4 do
+        if assignments[slot] then return true end
+    end
+    return false
+end
+
+local function PrintMacroBody(body)
+    Print("宏正文开始 >>>")
+    for line in string.gmatch(body or "", "[^\n]+") do
+        Print(line)
+    end
+    Print("<<< 宏正文结束")
+end
+
+local function PrintScanDiagnostics(assignments, known, professionKeys, body)
+    local professionNames = {}
+    for slot = 1, 2 do
+        local key = professionKeys[slot]
+        if key then professionNames[#professionNames + 1] = MOD_LABELS[slot] .. "=" .. key end
+    end
+    Print("专业识别：" .. (#professionNames > 0 and table.concat(professionNames, "；") or "未识别（继续按露营法术 ID 检测）"))
+
+    local allKeys = { "alchemy", "blacksmithing", "enchanting", "engineering", "herbalism",
+        "leatherworking", "mining", "skinning", "tailoring", "firstaid", "fishing" }
+    for _, key in ipairs(allKeys) do
+        local foundID
+        for _, spellID in ipairs(CAMPING_SPELLS[key]) do
+            if known[spellID] then foundID = spellID; break end
+        end
+        if foundID then
+            local spellName = GetSpellName(foundID)
+            Print(key .. "：检测到 ID " .. foundID .. (spellName and ("，名称=" .. spellName) or "，无法解析法术名称"))
+        else
+            Print(key .. "：未检测到候选法术 ID")
+        end
+    end
+    Print("宏命令预览（" .. (HasAssignments(assignments) and "已生成" or "没有识别到技能") .. "）：")
+    PrintMacroBody(body)
 end
 
 local function BuildMacroBody(assignments)
@@ -241,22 +282,16 @@ local function FindAccountMacro()
     return nil
 end
 
-local function ApplyMacro(assignments)
+local function ApplyMacro(assignments, body)
     if InCombatLockdown and InCombatLockdown() then
         return false, "combat"
     end
-    if type(CreateMacro) ~= "function" or type(EditMacro) ~= "function" then
-        return false, "当前客户端没有可用的宏创建 API"
+    if type(CreateMacro) ~= "function" then
+        return false, "当前客户端没有 CreateMacro API"
     end
-
-    local body, bodyError = BuildMacroBody(assignments)
-    if not body then return false, bodyError end
 
     local macroIndex = FindCharacterMacro()
-    local hasAssignments = false
-    for slot = 1, 4 do
-        if assignments[slot] then hasAssignments = true; break end
-    end
+    local hasAssignments = HasAssignments(assignments)
     if not hasAssignments and not macroIndex then return true, "none" end
 
     local icon = MACRO_ICON_FALLBACK
@@ -267,7 +302,13 @@ local function ApplyMacro(assignments)
     if macroIndex then
         local _, _, oldBody = GetMacroInfo(macroIndex)
         if oldBody == body then return true, "unchanged" end
-        EditMacro(macroIndex, MACRO_NAME, icon, body, true)
+        if type(EditMacro) ~= "function" then
+            return false, "当前客户端没有 EditMacro API"
+        end
+        local callOK, result = pcall(EditMacro, macroIndex, MACRO_NAME, icon, body, true)
+        if not callOK then return false, "EditMacro 调用报错：" .. tostring(result) end
+        local _, _, savedBody = GetMacroInfo(macroIndex)
+        if savedBody ~= body then return false, "EditMacro 已调用，但宏正文与预期不一致" end
         return true, "updated"
     end
 
@@ -276,7 +317,14 @@ local function ApplyMacro(assignments)
         return false, "发现同名账号宏；为避免覆盖，请先将账号宏改名"
     end
 
-    CreateMacro(MACRO_NAME, icon, body, true)
+    local callOK, result = pcall(CreateMacro, MACRO_NAME, icon, body, true)
+    if not callOK then return false, "CreateMacro 调用报错：" .. tostring(result) end
+    macroIndex = FindCharacterMacro()
+    if not macroIndex then
+        return false, "CreateMacro 已调用但没有找到新建的角色专属宏（返回值：" .. tostring(result) .. "）"
+    end
+    local _, _, savedBody = GetMacroInfo(macroIndex)
+    if savedBody ~= body then return false, "宏已出现，但宏正文与预期不一致" end
     return true, "created"
 end
 
@@ -285,21 +333,34 @@ local function RunScan(reason)
         return false, "combat"
     end
 
-    local assignments = BuildAssignments()
-    local ok, status = ApplyMacro(assignments)
+    local assignments, known, professionKeys = BuildAssignments()
+    local body, bodyError = BuildMacroBody(assignments)
+    if not body then
+        Print(bodyError)
+        return false, bodyError
+    end
+
+    if reason == "manual" then
+        Print("开始手动扫描；宏名=" .. MACRO_NAME .. "；角色=" .. (UnitName and UnitName("player") or "未知"))
+        PrintScanDiagnostics(assignments, known, professionKeys, body)
+    end
+
+    local ok, status = ApplyMacro(assignments, body)
     if not ok then
-        if status ~= "combat" then Print(status) end
+        if status ~= "combat" then Print("宏处理失败：" .. status) end
         return false, status
     end
 
-    if status == "unchanged" or status == "none" then return true, status end
-
-    local hasAssignments = false
-    for slot = 1, 4 do
-        if assignments[slot] then hasAssignments = true; break end
+    if status == "unchanged" then
+        if reason == "manual" then Print("结果：宏已存在且正文一致，无需更新。") end
+        return true, status
+    elseif status == "none" then
+        Print("结果：未识别到任何露营技能，因此没有创建空宏。")
+        return true, status
     end
-    if not hasAssignments then
-        Print("未检测到已学习的露营技能，已清空本角色宏内容。")
+
+    if not HasAssignments(assignments) then
+        Print("结果：已清空本角色宏内容。")
         return true, status
     end
 
@@ -308,7 +369,7 @@ local function RunScan(reason)
         local assignment = assignments[index]
         if assignment then summary[#summary + 1] = MOD_LABELS[index] .. "：" .. assignment.spellName end
     end
-    Print("已" .. (status == "created" and "创建" or "更新") ..
+    Print("结果：已" .. (status == "created" and "创建" or "更新") ..
         "角色专属宏「" .. MACRO_NAME .. "」；" .. table.concat(summary, " / "))
     return true, status
 end
@@ -324,8 +385,11 @@ local function Initialize()
             self:SetScript("OnUpdate", nil)
             if not scanQueued then return end
             scanQueued = false
-            local ok, status = RunScan(self.scanReason)
-            if not ok and status == "combat" then
+            local callOK, ok, status = pcall(RunScan, self.scanReason)
+            if not callOK then
+                Print("扫描过程发生 Lua 错误：" .. tostring(ok))
+                self.scanPending = false
+            elseif not ok and status == "combat" then
                 self.scanPending = true
             else
                 self.scanPending = false
