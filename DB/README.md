@@ -27,6 +27,11 @@ versions. Current namespaces are:
 - `Buffs`
 - `Other`
 
+Cooking recipe data is stored in `DB/Items/Cooking.lua`. The existing
+`TUI_ITEM_INFO_DATA.Cooking` table remains available through
+`ItemInfoEnhancer_Data.lua` as a compatibility bridge; consumers do not need to
+change in this migration.
+
 Example:
 
 ```lua
