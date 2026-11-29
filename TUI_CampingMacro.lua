@@ -130,7 +130,23 @@ local function GetKnownSpellIDs()
         for _, spellID in ipairs(spellList) do
             if not known[spellID] then
                 local isKnown = false
-                if IsPlayerSpell then
+
+                -- WoW: Infinite also exposes a namespaced known-spell query.
+                if C_SpellBook and C_SpellBook.IsSpellKnown
+                    and Enum and Enum.SpellBookSpellBank then
+                    local ok, result = pcall(C_SpellBook.IsSpellKnown,
+                        spellID, Enum.SpellBookSpellBank.Player)
+                    isKnown = ok and result and true or false
+                end
+
+                if not isKnown and C_SpellBook and C_SpellBook.IsSpellKnownOrInSpellBook
+                    and Enum and Enum.SpellBookSpellBank then
+                    local ok, result = pcall(C_SpellBook.IsSpellKnownOrInSpellBook,
+                        spellID, Enum.SpellBookSpellBank.Player, false)
+                    isKnown = ok and result and true or false
+                end
+
+                if not isKnown and IsPlayerSpell then
                     local ok, result = pcall(IsPlayerSpell, spellID)
                     isKnown = ok and result and true or false
                 end
