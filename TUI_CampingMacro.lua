@@ -385,8 +385,11 @@ local function Initialize()
             self:SetScript("OnUpdate", nil)
             if not scanQueued then return end
             scanQueued = false
-            local ok, status = RunScan(self.scanReason)
-            if not ok and status == "combat" then
+            local callOK, ok, status = pcall(RunScan, self.scanReason)
+            if not callOK then
+                Print("扫描过程发生 Lua 错误：" .. tostring(ok))
+                self.scanPending = false
+            elseif not ok and status == "combat" then
                 self.scanPending = true
             else
                 self.scanPending = false
