@@ -170,43 +170,42 @@ local function BuildAssignments()
     local assignments = {}
     local professionKeys = GetPrimaryProfessionKeys()
 
-    for _, key in ipairs(professionKeys) do
-        local spellID, spellName = FindKnownCampingSpell(key, known)
-        if spellID and #assignments < 2 then
-            assignments[#assignments + 1] = {
-                key = key, spellID = spellID, spellName = spellName,
-            }
+    -- Fixed slots: primary profession 1, primary profession 2, First Aid, Fishing.
+    -- Missing skills leave their modifier slot unused.
+    for slot = 1, 2 do
+        local key = professionKeys[slot]
+        if key then
+            local spellID, spellName = FindKnownCampingSpell(key, known)
+            if spellID then
+                assignments[slot] = { key = key, spellID = spellID, spellName = spellName }
+            end
         end
     end
 
-    -- First Aid and Fishing are secondary skills and always occupy slots 3 and 4.
-    for _, key in ipairs({ "firstaid", "fishing" }) do
-        local spellID, spellName = FindKnownCampingSpell(key, known)
-        if spellID and #assignments < 4 then
-            assignments[#assignments + 1] = {
-                key = key, spellID = spellID, spellName = spellName,
-            }
-        end
-    end
-
+    local spellID, spellName = FindKnownCampingSpell("firstaid", known)
+    if spellID then assignments[3] = { key = "firstaid", spellID = spellID, spellName = spellName } end
+    spellID, spellName = FindKnownCampingSpell("fishing", known)
+    if spellID then assignments[4] = { key = "fishing", spellID = spellID, spellName = spellName } end
     return assignments
 end
 
 local function BuildMacroBody(assignments)
-    if #assignments == 0 then
+    local hasAssignments = false
+    for slot = 1, 4 do
+        if assignments[slot] then hasAssignments = true; break end
+    end
+    if not hasAssignments then
         return "#showtooltip\n/stopmacro"
     end
 
     local casts = {}
-    for index, assignment in ipairs(assignments) do
-        local modifier = MODIFIERS[index]
-        local condition
-        if modifier == "" then
-            condition = "[nomod] "
-        else
-            condition = "[mod:" .. modifier .. "] "
+    for index = 1, 4 do
+        local assignment = assignments[index]
+        if assignment then
+            local modifier = MODIFIERS[index]
+            local condition = modifier == "" and "[nomod] " or "[mod:" .. modifier .. "] "
+            casts[#casts + 1] = condition .. assignment.spellName
         end
-        casts[#casts + 1] = condition .. assignment.spellName
     end
     -- Keep the macro body within the classic client macro text limit.
     local body = "#showtooltip\n/cast " .. table.concat(casts, "; ")
@@ -252,7 +251,10 @@ local function ApplyMacro(assignments)
     if not body then return false, bodyError end
 
     local macroIndex = FindCharacterMacro()
-    local icon = assignments[1] and GetSpellIcon(assignments[1].spellID) or MACRO_ICON_FALLBACK
+    local icon = MACRO_ICON_FALLBACK
+    for slot = 1, 4 do
+        if assignments[slot] then icon = GetSpellIcon(assignments[slot].spellID); break end
+    end
 
     if macroIndex then
         local _, _, oldBody = GetMacroInfo(macroIndex)
@@ -290,8 +292,9 @@ local function RunScan(reason)
     end
 
     local summary = {}
-    for index, assignment in ipairs(assignments) do
-        summary[#summary + 1] = MOD_LABELS[index] .. "：" .. assignment.spellName
+    for index = 1, 4 do
+        local assignment = assignments[index]
+        if assignment then summary[#summary + 1] = MOD_LABELS[index] .. "：" .. assignment.spellName end
     end
     Print("已" .. (status == "created" and "创建" or "更新") ..
         "角色专属宏「" .. MACRO_NAME .. "」；" .. table.concat(summary, " / "))
