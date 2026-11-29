@@ -115,6 +115,7 @@ end
 local function GetPrimaryProfessionKeys()
     local result = {}
     local seen = {}
+    local hasPrimaryProfession = false
 
     if GetProfessions and GetProfessionInfo then
         local first, second = GetProfessions()
@@ -127,13 +128,14 @@ local function GetPrimaryProfessionKeys()
                 if profession and not seen[profession.key] then
                     result[slot] = profession.key
                     seen[profession.key] = true
+                    hasPrimaryProfession = true
                 end
             end
         end
     end
 
     -- Older/custom client fallback: infer only from camping spells known by this character.
-    if #result == 0 then
+    if not hasPrimaryProfession then
         local known = GetKnownSpellIDs()
         for _, key in ipairs(CATEGORY_ORDER) do
             for _, spellID in ipairs(CAMPING_SPELLS[key]) do
@@ -251,6 +253,12 @@ local function ApplyMacro(assignments)
     if not body then return false, bodyError end
 
     local macroIndex = FindCharacterMacro()
+    local hasAssignments = false
+    for slot = 1, 4 do
+        if assignments[slot] then hasAssignments = true; break end
+    end
+    if not hasAssignments and not macroIndex then return true, "none" end
+
     local icon = MACRO_ICON_FALLBACK
     for slot = 1, 4 do
         if assignments[slot] then icon = GetSpellIcon(assignments[slot].spellID); break end
@@ -284,7 +292,7 @@ local function RunScan(reason)
         return false, status
     end
 
-    if status == "unchanged" then return true, status end
+    if status == "unchanged" or status == "none" then return true, status end
 
     local hasAssignments = false
     for slot = 1, 4 do
