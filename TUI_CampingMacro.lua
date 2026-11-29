@@ -118,10 +118,11 @@ local function GetPrimaryProfessionKeys()
 
     if GetProfessions and GetProfessionInfo then
         local first, second = GetProfessions()
-        local slots = { first, second }
-        for _, professionIndex in ipairs(slots) do
+        local slots = { [1] = first, [2] = second }
+        for slot = 1, 2 do
+            local professionIndex = slots[slot]
             if professionIndex then
-                local name, _, _, _, _, _, skillLine = GetProfessionInfo(professionIndex)
+                local _, _, _, _, _, _, skillLine = GetProfessionInfo(professionIndex)
                 local profession = PROFESSION_SKILL_LINES[tonumber(skillLine)]
                 if profession and not seen[profession.key] then
                     result[#result + 1] = profession.key
@@ -196,7 +197,7 @@ local function BuildMacroBody(assignments)
         return "#showtooltip\n/stopmacro"
     end
 
-    local parts = { "#showtooltip" }
+    local casts = {}
     for index, assignment in ipairs(assignments) do
         local modifier = MODIFIERS[index]
         local condition
@@ -205,11 +206,10 @@ local function BuildMacroBody(assignments)
         else
             condition = "[mod:" .. modifier .. "] "
         end
-        parts[#parts + 1] = condition .. assignment.spellName
+        casts[#casts + 1] = condition .. assignment.spellName
     end
-    parts[2] = "/cast " .. table.concat(parts, "; ")
     -- Keep the macro body within the classic client macro text limit.
-    local body = table.concat(parts, "\n")
+    local body = "#showtooltip\n/cast " .. table.concat(casts, "; ")
     if string.len(body) > 255 then
         return nil, "宏内容超过客户端 255 字节限制"
     end
