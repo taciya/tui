@@ -125,7 +125,7 @@ local function GetPrimaryProfessionKeys()
                 local _, _, _, _, _, _, skillLine = GetProfessionInfo(professionIndex)
                 local profession = PROFESSION_SKILL_LINES[tonumber(skillLine)]
                 if profession and not seen[profession.key] then
-                    result[#result + 1] = profession.key
+                    result[slot] = profession.key
                     seen[profession.key] = true
                 end
             end
@@ -286,7 +286,11 @@ local function RunScan(reason)
 
     if status == "unchanged" then return true, status end
 
-    if #assignments == 0 then
+    local hasAssignments = false
+    for slot = 1, 4 do
+        if assignments[slot] then hasAssignments = true; break end
+    end
+    if not hasAssignments then
         Print("未检测到已学习的露营技能，已清空本角色宏内容。")
         return true, status
     end
