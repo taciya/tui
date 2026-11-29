@@ -45,3 +45,36 @@ jobs:
                               raise SystemExit(f"XML script does not exist: {node.get('file')}")
           print("TOC and XML references are valid.")
           PY
+
+      - name: Validate static DB registration and load order
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root = Path(".")
+          toc_entries = []
+          for raw in (root / "TUI.toc").read_text(encoding="utf-8-sig").splitlines():
+              entry = raw.strip()
+              if entry and not entry.startswith("#"):
+                  toc_entries.append(entry.replace("\\", "/"))
+
+          db_files = sorted(p.as_posix() for p in (root / "DB").rglob("*.lua"))
+          missing = [path for path in db_files if path not in toc_entries]
+          if missing:
+              raise SystemExit("Static DB Lua files missing from TUI.toc: " + ", ".join(missing))
+
+          manifest = "DB/Manifest.lua"
+          if manifest not in toc_entries:
+              raise SystemExit("DB/Manifest.lua is missing from TUI.toc")
+          database_index = toc_entries.index("Core/Database.lua")
+          manifest_index = toc_entries.index(manifest)
+          if manifest_index <= database_index:
+              raise SystemExit("DB/Manifest.lua must load after Core/Database.lua")
+
+          first_runtime = next((i for i, path in enumerate(toc_entries)
+                                if path.startswith(("TUI_", "Modules/", "ItemInfoEnhancer.lua"))), len(toc_entries))
+          if manifest_index >= first_runtime:
+              raise SystemExit("DB manifest must load before feature modules")
+
+          print(f"Static DB registration is valid ({len(db_files)} Lua file(s)).")
+          PY
