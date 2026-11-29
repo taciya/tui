@@ -78,3 +78,103 @@ jobs:
 
           print(f"Static DB registration is valid ({len(db_files)} Lua file(s)).")
           PY
+
+      - name: Validate static DB content and compatibility bridge
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path(".")
+          manifest_path = root / "DB/Manifest.lua"
+          cooking_path = root / "DB/Items/Cooking.lua"
+          bridge_path = root / "ItemInfoEnhancer_Data.lua"
+          consumer_path = root / "ItemInfoEnhancer.lua"
+
+          for path in (manifest_path, cooking_path, bridge_path, consumer_path):
+              if not path.is_file():
+                  raise SystemExit(f"Required static DB migration file is missing: {path}")
+
+          manifest = manifest_path.read_text(encoding="utf-8")
+          schema = re.search(r"schemaVersion\s*=\s*(\d+)", manifest)
+          data = re.search(r"dataVersion\s*=\s*(\d+)", manifest)
+          if not schema or int(schema.group(1)) < 1:
+              raise SystemExit("DB manifest schemaVersion must be a positive integer")
+          if not data or int(data.group(1)) < 1:
+              raise SystemExit("DB manifest dataVersion must be a positive integer")
+
+          cooking = cooking_path.read_text(encoding="utf-8")
+          if not re.search(r"TUI_STATIC_DB\.Items\.Cooking\s*=\s*{", cooking):
+              raise SystemExit("Cooking DB must populate TUI_STATIC_DB.Items.Cooking")
+          if not re.search(r"label\s*=\s*[\"'][^\"']+[\"']", cooking):
+              raise SystemExit("Cooking DB label is missing")
+          if not re.search(r"professionEnum\s*=\s*\d+", cooking):
+              raise SystemExit("Cooking DB professionEnum must be numeric")
+
+          rows_match = re.search(r"rows\s*=\s*{(.*?)\n\s*},\s*\n}", cooking, re.S)
+          if not rows_match:
+              raise SystemExit("Cooking DB rows table was not found")
+          rows = re.findall(r"^[ \t]*[\"']([^\"']+)[\"'][,]?[ \t]*$", rows_match.group(1), re.M)
+          if not rows:
+              raise SystemExit("Cooking DB contains no recipe rows")
+
+          output_ids = set()
+          spell_ids = set()
+          for number, row in enumerate(rows, start=1):
+              parts = row.split(";")
+              if len(parts) != 7:
+                  raise SystemExit(f"Cooking row {number} must contain exactly 7 semicolon-separated fields")
+              output_id, min_qty, max_qty, yellow, grey, spell_id, reagent_text = parts
+              numeric_fields = (output_id, min_qty, max_qty, yellow, grey, spell_id)
+              if any(not value.isdigit() or int(value) <= 0 for value in numeric_fields):
+                  raise SystemExit(f"Cooking row {number} contains a non-positive or non-numeric field")
+              if int(min_qty) > int(max_qty):
+                  raise SystemExit(f"Cooking row {number} has minQty greater than maxQty")
+              if int(yellow) > int(grey):
+                  raise SystemExit(f"Cooking row {number} has yellowSkill greater than greySkill")
+              if output_id in output_ids:
+                  raise SystemExit(f"Duplicate Cooking output item ID: {output_id}")
+              if spell_id in spell_ids:
+                  raise SystemExit(f"Duplicate Cooking recipe spell ID: {spell_id}")
+              output_ids.add(output_id)
+              spell_ids.add(spell_id)
+
+              reagents = reagent_text.split(",")
+              if not reagents or any(not re.fullmatch(r"\d+:[1-9]\d*", item) for item in reagents):
+                  raise SystemExit(f"Cooking row {number} contains an invalid reagent list")
+
+          bridge = bridge_path.read_text(encoding="utf-8")
+          if not re.search(
+              r"TUI_ITEM_INFO_DATA\.Cooking\s*=\s*TUI_STATIC_DB\s+and\s+TUI_STATIC_DB\.Items\s+and\s+TUI_STATIC_DB\.Items\.Cooking\s+or\s+nil",
+              bridge,
+          ):
+              raise SystemExit("Legacy Cooking API is not bridged to TUI_STATIC_DB.Items.Cooking")
+
+          consumer = consumer_path.read_text(encoding="utf-8")
+          if "TUI_ITEM_INFO_DATA" not in consumer or "RegisterProfession" not in consumer:
+              raise SystemExit("ItemInfoEnhancer no longer appears to consume the legacy data API")
+
+          toc_entries = []
+          for raw in (root / "TUI.toc").read_text(encoding="utf-8-sig").splitlines():
+              entry = raw.strip().replace("\\", "/")
+              if entry and not entry.startswith("#"):
+                  toc_entries.append(entry)
+          required_order = (
+              "DB/Items/Cooking.lua",
+              "ItemInfoEnhancer_Data.lua",
+              "ItemInfoEnhancer.lua",
+          )
+          positions = []
+          for entry in required_order:
+              if entry not in toc_entries:
+                  raise SystemExit(f"Required TOC entry is missing: {entry}")
+              positions.append(toc_entries.index(entry))
+          if positions != sorted(positions):
+              raise SystemExit("Cooking DB must load before its compatibility bridge and consumer")
+
+          print(
+              "Static DB content is valid: "
+              f"{len(rows)} Cooking rows, unique output/spell IDs, "
+              "valid reagents, legacy bridge, and TOC load order."
+          )
+          PY
